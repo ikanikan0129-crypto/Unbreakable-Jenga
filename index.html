@@ -41,6 +41,7 @@
     .rule-list { text-align: left; font-size: 13px; line-height: 1.7; color: #e2e8f0; padding-left: 18px; }
     .badge { font-size: 10px; padding: 2px 5px; border-radius: 4px; background: #0f172a; color: #fbbf24; }
     .badge-chk { font-size: 10px; padding: 2px 5px; border-radius: 4px; background: #1e3a5f; color: #7dd3fc; }
+    .hit-stat { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: rgba(244, 63, 94, 0.16); border: 1px solid rgba(251, 113, 133, 0.45); color: #fecdd3; }
     .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; margin-top: 10px; color: #cbd5e1; }
     .legend span { display: inline-flex; align-items: center; gap: 4px; }
     .dot { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
@@ -87,6 +88,7 @@
     <div class="scores">
       <span id="pA-score">Player A: 0</span>
       <span id="pB-score">CPU (B): 0</span>
+      <span id="hit-counts" class="hit-stat">被弾 A: 0 / B: 0</span>
       <span id="streak-info">連続B: 0 / 5</span>
       <span id="diff-badge" class="badge">難易度: -</span>
     </div>
@@ -122,19 +124,16 @@
     </div>
   </div>
 
-  <div class="panel" id="check-history-panel" style="display:none;">
+  <div class="panel">
     <div style="font-weight:700; margin-bottom:8px;">チェック履歴</div>
     <div class="check-chips" id="check-history">
       <span style="color:#94a3b8;">まだチェックはありません</span>
     </div>
   </div>
 
-  <div class="panel">
-    <div id="status-msg" style="font-weight:700;"></div>
-    <div class="panel" id="log-panel" style="display:none; margin-top:12px; padding:0; background:transparent;">
-      <div style="font-weight:700; margin-bottom:8px;">対局ログ</div>
-      <div class="log" id="log"></div>
-    </div>
+  <div class="panel" id="log-panel" style="display:none;">
+    <div id="status-msg" style="font-weight:700; margin-bottom:8px;"></div>
+    <div class="log" id="log"></div>
   </div>
 </div>
 
@@ -160,6 +159,7 @@ const state = {
   mode: 'A',
   modeSelected: false,
   scores: { A: 0, B: 0 },
+  hitCounts: { A: 0, B: 0 },
   checkStreak: 0,
   initialBombs: { A: new Set(), B: new Set() },
   bombs: { A: new Set(), B: new Set() },
@@ -225,23 +225,15 @@ function recordSnapshot(text, focusId = null) {
     takenBy: state.blocks.map(b => b.takenBy),
     checkedBy: checkedSnapshot,
     scores: { ...state.scores },
+    hitCounts: { ...state.hitCounts },
     checkStreak: state.checkStreak,
     exploded: [...state.explodedIds]
   });
 }
 
-function renderLog() {
-  const logEl = document.getElementById('log');
-  if (state.phase !== 'END') {
-    logEl.innerHTML = '';
-    return;
-  }
-  logEl.innerHTML = state.logs.map(x => `<div>・${x}</div>`).join('');
-}
-
 function log(msg, focusId = null) {
   state.logs.unshift(`T${state.logs.length + 1}: ${msg}`);
-  renderLog();
+  document.getElementById('log').innerHTML = state.logs.map(x => `<div>・${x}</div>`).join('');
   recordSnapshot(msg, focusId);
 }
 
@@ -258,24 +250,13 @@ function recordCheck(id, p) {
 
 function renderCheckHistory() {
   const el = document.getElementById('check-history');
-  if (state.phase !== 'END') {
-    el.innerHTML = '';
-    return;
-  }
   if (state.checkRecords.length === 0) {
-    el.innerHTML = `<span style="color:#94a3b8;">チェック履歴はありません</span>`;
+    el.innerHTML = `<span style="color:#94a3b8;">まだチェックはありません</span>`;
     return;
   }
   el.innerHTML = state.checkRecords
     .map(r => `<span class="check-chip">${blockLabel(r.blockId)} ← ${labelOf(r.by)}</span>`)
     .join('');
-}
-
-function setPostGamePanelsVisible(visible) {
-  const display = visible ? 'block' : 'none';
-  document.getElementById('replay-panel').style.display = display;
-  document.getElementById('check-history-panel').style.display = display;
-  document.getElementById('log-panel').style.display = display;
 }
 
 function stopReplay() {
@@ -312,7 +293,8 @@ function showModeSelect() {
   state.phase = 'TITLE';
   state.modeSelected = false;
   state.replayIndex = null;
-  setPostGamePanelsVisible(false);
+  document.getElementById('replay-panel').style.display = 'none';
+  document.getElementById('log-panel').style.display = 'none';
   const ov = document.getElementById('overlay');
   ov.style.display = 'flex';
   document.getElementById('modal-content').innerHTML = `
@@ -353,6 +335,7 @@ function initGame(vsCpu) {
   state.mode = 'A';
   state.modeSelected = false;
   state.scores = { A: 0, B: 0 };
+  state.hitCounts = { A: 0, B: 0 };
   state.checkStreak = 0;
   state.initialBombs = { A: new Set(), B: new Set() };
   state.bombs = { A: new Set(), B: new Set() };
@@ -366,8 +349,9 @@ function initGame(vsCpu) {
   state.snapshots = [];
   state.replayIndex = null;
   document.getElementById('end-legend-extra').style.display = 'none';
-  setPostGamePanelsVisible(false);
-  renderLog();
+  document.getElementById('replay-panel').style.display = 'none';
+  document.getElementById('log-panel').style.display = 'none';
+  document.getElementById('log').innerHTML = '';
   renderCheckHistory();
 
   if (vsCpu) {
@@ -496,6 +480,7 @@ function executeAction(p, actionMode, id) {
     const hit = state.bombs.A.has(id) || state.bombs.B.has(id);
     if (hit) {
       state.scores[p] = 0;
+      state.hitCounts[p] += 1;
       state.explodedIds.add(id);
       triggerHitEffect(labelOf(p));
       log(`${labelOf(p)} が ${blockLabel(id)} をセレクト → 💥被弾（0点・引いた扱い）`, id);
@@ -526,6 +511,7 @@ function executeAction(p, actionMode, id) {
     const hit = state.bombs.A.has(id) || state.bombs.B.has(id);
     if (hit) {
       state.scores[opp] = 0;
+      state.hitCounts[opp] += 1;
       state.explodedIds.add(id);
       triggerHitEffect(labelOf(opp));
       log(`${labelOf(p)} が ${blockLabel(id)} をコール → ${labelOf(opp)} 被弾（0点・引いた扱い）`, id);
@@ -712,15 +698,15 @@ function finishGame(reason) {
   const { A, B } = state.scores;
   const winner = A > B ? 'Player A の勝利！' : B > A ? `${labelOf('B')} の勝利！` : '引き分け！';
   document.getElementById('end-legend-extra').style.display = 'inline-flex';
-  setPostGamePanelsVisible(true);
-  renderLog();
-  renderCheckHistory();
+  document.getElementById('replay-panel').style.display = 'block';
+  document.getElementById('log-panel').style.display = 'block';
   const ov = document.getElementById('overlay');
   ov.style.display = 'flex';
   document.getElementById('modal-content').innerHTML = `
     <h3>${winner}</h3>
     <p style="color:#94a3b8; font-size:13px;">${reason}</p>
     <p style="font-size:18px; font-weight:700;">Player A: ${A} 点 ／ ${labelOf('B')}: ${B} 点</p>
+    <p style="font-size:13px; color:#fecdd3;">被弾数 — Player A: ${state.hitCounts.A} 回 ／ ${labelOf('B')}: ${state.hitCounts.B} 回</p>
     <div style="display:flex; gap:10px; justify-content:center; margin-top:14px;">
       <button class="primary" id="close-res">リプレイ＆開示盤面へ</button>
       <button id="replay-new">ホームへ戻る</button>
@@ -744,12 +730,15 @@ function render() {
   const activeTurnPlayer = state.turn;
   const scoreA = snap ? snap.scores.A : state.scores.A;
   const scoreB = snap ? snap.scores.B : state.scores.B;
+  const hitsA = snap ? snap.hitCounts.A : state.hitCounts.A;
+  const hitsB = snap ? snap.hitCounts.B : state.hitCounts.B;
   const streak = snap ? snap.checkStreak : state.checkStreak;
 
   document.getElementById('pA-score').className = activeTurnPlayer === 'A' && state.phase === 'PLAY' ? 'active-p' : '';
   document.getElementById('pB-score').className = activeTurnPlayer === 'B' && state.phase === 'PLAY' ? 'active-p' : '';
   document.getElementById('pA-score').textContent = `Player A: ${scoreA}`;
   document.getElementById('pB-score').textContent = `${labelOf('B')}: ${scoreB}`;
+  document.getElementById('hit-counts').textContent = `被弾 A: ${hitsA} / B: ${hitsB}`;
   document.getElementById('streak-info').textContent = `連続B: ${streak} / 5`;
   document.getElementById('diff-badge').textContent = state.vsCpu ? `難易度: ${DIFF_CONFIG[state.difficulty].label}` : '2P対戦';
 
@@ -762,6 +751,8 @@ function render() {
   document.getElementById('btn-A').classList.toggle('active-mode', highlightMode && state.mode === 'A');
   document.getElementById('btn-B').classList.toggle('active-mode', highlightMode && state.mode === 'B');
   document.getElementById('btn-C').classList.toggle('active-mode', highlightMode && state.mode === 'C');
+
+  document.getElementById('log-panel').style.display = state.phase === 'END' ? 'block' : 'none';
 
   if (state.phase === 'END') {
     const total = Math.max(0, state.snapshots.length - 1);
@@ -815,11 +806,12 @@ function render() {
         badge += `<span class="badge">${takenBy}引</span>`;
       }
 
+      const chkSet = snap ? new Set(snap.checkedBy?.[id] || []) : state.checkedBy[id];
+      if (chkSet && chkSet.size > 0) {
+        badge += `<span class="badge-chk">查:${[...chkSet].join('')}</span>`;
+      }
+
       if (state.phase === 'END') {
-        const chkSet = new Set(snap?.checkedBy?.[id] || []);
-        if (chkSet.size > 0) {
-          badge += `<span class="badge-chk">查:${[...chkSet].join('')}</span>`;
-        }
         const initA = state.initialBombs.A.has(id);
         const initB = state.initialBombs.B.has(id);
         if (initA && initB) badge += `<span class="badge">重複AB</span>`;
