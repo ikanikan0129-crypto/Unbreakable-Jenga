@@ -1,8 +1,6 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<link rel="manifest" href="./manifest.json" />
-
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -148,7 +146,6 @@ const state = {
   known: { A: {}, B: {} },
   cpuSuspicion: Array(ROWS * COLS).fill(1),
   explodedIds: new Set(),
-  explodedRows: new Set(),
   blocks: [],
   logs: [],
   snapshots: [],
@@ -184,15 +181,8 @@ function triggerHitEffect(whoText) {
 function canRemove(id) {
   if (!state.blocks[id]?.present) return false;
   const r = rowOf(id);
-  const c = colOf(id);
 
-  // 被弾が発生した段は残りブロックも引けない
-  if (state.explodedRows.has(r)) return false;
-
-  const centerPresent = state.blocks[r * COLS + 1].present;
-  // Cが抜かれた段は、LもRも引けない
-  if (!centerPresent && (c === 0 || c === 2)) return false;
-
+  // その段のブロックが0本にならなければ引き方は自由（Lだけ1本残しなども可）
   let count = 0;
   for (let i = 0; i < COLS; i++) if (state.blocks[r * COLS + i].present) count++;
   return count > 1;
@@ -234,10 +224,10 @@ function openRulesModal(onClose) {
     <h2>ルール説明</h2>
     <ul class="rule-list">
       <li><b>基本：</b>10段×3ブロック（L/C/R）の計30本。開始前に各自3個ずつ爆弾を設定（重複可）。</li>
-      <li><b>引き方：</b>1ターン1本。0本になる引き方は不可。<b>Cを抜いた段はL・Rも引けません。</b>また<b>被弾した段の残りブロックも引けません。</b></li>
+      <li><b>引き方：</b>1ターン1本。その段が0本にならなければ引き方は自由（Lだけ1本残しなども可）。</li>
       <li><b>A セレクト：</b>1本引き抜き+1点。被弾すると<b>持ち点0＆引いた扱い</b>でターン終了。</li>
       <li><b>B チェック：</b>持ち点1以上で使用可。爆弾の有無に関わらず<b>自分の持ち点1を相手に渡す</b>。爆弾なら「A解除／B解除／解除しない」の3択。</li>
-      <li><b>C コール：</b>自分の爆弾（重複含む）は不可。相手に1本強制引きさせる（被弾で0点、通常で相手+1）。</li>
+      <li><b>C コール：</b>自分の爆弾（重複含む）は不可。相手に1本強制引きさせる（被弾で0点・引いた扱い、通常で相手+1）。</li>
       <li><b>終了・勝敗：</b>5連続チェック（A/Cでリセット）または引けるブロック消滅で終了。持ち点が多い方が勝利（同点引き分け）。</li>
     </ul>
     <button class="primary" id="close-rules" style="margin-top:12px;">閉じる</button>
@@ -298,7 +288,6 @@ function initGame(vsCpu) {
   state.known = { A: {}, B: {} };
   state.cpuSuspicion = Array(ROWS * COLS).fill(1);
   state.explodedIds = new Set();
-  state.explodedRows = new Set();
   state.blocks = Array.from({ length: ROWS * COLS }, (_, id) => ({ id, present: true }));
   state.logs = [];
   state.snapshots = [];
@@ -399,7 +388,6 @@ function handleBlockClick(id) {
     render();
     if (state.setupPicks[p].length === 3) {
       if (state.vsCpu && p === 'A') {
-        // CPU戦はそのまま確定（2人対戦は確認ポップアップを表示）
         state.setupPicks.A.forEach(x => {
           state.bombs.A.add(x);
           state.initialBombs.A.add(x);
@@ -433,9 +421,8 @@ function executeAction(p, actionMode, id) {
     if (hit) {
       state.scores[p] = 0;
       state.explodedIds.add(id);
-      state.explodedRows.add(rowOf(id));
       triggerHitEffect(labelOf(p));
-      log(`${labelOf(p)} が ${blockLabel(id)} をセレクト → 💥被弾（0点・この段はロック）`, id);
+      log(`${labelOf(p)} が ${blockLabel(id)} をセレクト → 💥被弾（0点・引いた扱い）`, id);
     } else {
       state.scores[p] += 1;
       log(`${labelOf(p)} が ${blockLabel(id)} をセレクト → +1点（計${state.scores[p]}）`, id);
@@ -462,9 +449,8 @@ function executeAction(p, actionMode, id) {
     if (hit) {
       state.scores[opp] = 0;
       state.explodedIds.add(id);
-      state.explodedRows.add(rowOf(id));
       triggerHitEffect(labelOf(opp));
-      log(`${labelOf(p)} が ${blockLabel(id)} をコール → ${labelOf(opp)} 被弾（0点・この段はロック）`, id);
+      log(`${labelOf(p)} が ${blockLabel(id)} をコール → ${labelOf(opp)} 被弾（0点・引いた扱い）`, id);
     } else {
       state.scores[opp] += 1;
       if (p === 'A') state.cpuSuspicion[id] = 0;
@@ -804,10 +790,6 @@ if ('serviceWorker' in navigator) {
 }
 
 showModeSelect();
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js'));
-}
-
 </script>
 </body>
 </html>
