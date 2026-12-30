@@ -37,6 +37,7 @@
     .log { max-height: 190px; overflow-y: auto; font-size: 13px; color: #cbd5e1; line-height: 1.65; }
     .check-chips { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
     .check-chip { background: #0f172a; border: 1px solid #475569; border-radius: 6px; padding: 4px 8px; color: #e2e8f0; }
+    .hit-chip { background: rgba(159, 18, 57, 0.35); border: 1px solid #fb7185; border-radius: 6px; padding: 4px 8px; color: #fecdd3; }
     .overlay { position: fixed; inset: 0; background: rgba(10,12,18,0.92); display: flex; align-items: center; justify-content: center; z-index: 50; }
     .modal { background: #1e2433; padding: 26px; border-radius: 14px; max-width: 560px; width: 92%; text-align: center; border: 1px solid #334155; max-height: 86vh; overflow-y: auto; }
     .rule-list { text-align: left; font-size: 13px; line-height: 1.7; color: #e2e8f0; padding-left: 18px; }
@@ -127,6 +128,13 @@
   </div>
 
   <div class="panel">
+    <div style="font-weight:700; margin-bottom:8px;">被弾履歴</div>
+    <div class="check-chips" id="hit-history">
+      <span style="color:#94a3b8;">まだ被弾はありません</span>
+    </div>
+  </div>
+
+  <div class="panel">
     <div style="font-weight:700; margin-bottom:8px;">チェック履歴</div>
     <div class="check-chips" id="check-history">
       <span style="color:#94a3b8;">まだチェックはありません</span>
@@ -162,6 +170,7 @@ const state = {
   modeSelected: false,
   scores: { A: 0, B: 0 },
   hitCounts: { A: 0, B: 0 },
+  hitRecords: [], // { blockId, victim, turn }
   checkStreak: 0,
   initialBombs: { A: new Set(), B: new Set() },
   bombs: { A: new Set(), B: new Set() },
@@ -230,6 +239,7 @@ function recordSnapshot(text, focusId = null) {
     checkedBy: checkedSnapshot,
     scores: { ...state.scores },
     hitCounts: { ...state.hitCounts },
+    hitRecords: state.hitRecords.map(r => ({ ...r })),
     checkStreak: state.checkStreak,
     exploded: [...state.explodedIds]
   });
@@ -239,6 +249,27 @@ function log(msg, focusId = null) {
   state.logs.unshift(`T${state.logs.length + 1}: ${msg}`);
   document.getElementById('log').innerHTML = state.logs.map(x => `<div>・${x}</div>`).join('');
   recordSnapshot(msg, focusId);
+}
+
+function recordHit(id, victim) {
+  state.hitCounts[victim] += 1;
+  state.hitRecords.unshift({
+    blockId: id,
+    victim,
+    turn: state.logs.length + 1
+  });
+  renderHitHistory(state.hitRecords);
+}
+
+function renderHitHistory(records = state.hitRecords) {
+  const el = document.getElementById('hit-history');
+  if (!records || records.length === 0) {
+    el.innerHTML = `<span style="color:#94a3b8;">まだ被弾はありません</span>`;
+    return;
+  }
+  el.innerHTML = records
+    .map(r => `<span class="hit-chip">💥 ${blockLabel(r.blockId)} ← ${labelOf(r.victim)}</span>`)
+    .join('');
 }
 
 function recordCheck(id, p) {
@@ -370,6 +401,7 @@ function initGame(vsCpu) {
   state.modeSelected = false;
   state.scores = { A: 0, B: 0 };
   state.hitCounts = { A: 0, B: 0 };
+  state.hitRecords = [];
   state.checkStreak = 0;
   state.initialBombs = { A: new Set(), B: new Set() };
   state.bombs = { A: new Set(), B: new Set() };
@@ -387,6 +419,7 @@ function initGame(vsCpu) {
   document.getElementById('replay-panel').style.display = 'none';
   document.getElementById('log-panel').style.display = 'none';
   document.getElementById('log').innerHTML = '';
+  renderHitHistory([]);
   renderCheckHistory();
 
   if (vsCpu) {
@@ -411,12 +444,32 @@ function openHandoff(forPlayer, title, onReady) {
   };
 }
 
+function startPlayWithRandomTurn() {
+  const firstTurn = Math.random() < 0.5 ? 'A' : 'B';
+  state.phase = 'PLAY';
+  state.turn = firstTurn;
+  state.modeSelected = false;
+
+  const modeText = state.vsCpu ? `vs CPU / ${DIFF_CONFIG[state.difficulty].label}` : '2人対戦';
+  log(`対局開始（${modeText}）— 先攻: ${labelOf(firstTurn)}`);
+
+  if (state.vsCpu) {
+    render();
+    if (firstTurn === 'B') {
+      setTimeout(runCpuTurn, 600);
+    }
+  } else {
+    openHandoff(firstTurn, `先攻は ${labelOf(firstTurn)} です。あなたのターンです（A/B/Cを選択）`, render);
+    render();
+  }
+}
+
 function openSetupConfirmModal(p, picks) {
   const names = picks.map(id => blockLabel(id)).join('、');
   const ov = document.getElementById('overlay');
   ov.style.display = 'flex';
   document.getElementById('modal-content').innerHTML = `
-    <h3>爆弾設定の確認（Player ${p}）</h3>
+    <h3>爆弾設定の確認（${labelOf(p)}）</h3>
     <p style="color:#e2e8f0; font-size:15px; margin:14px 0;">
       選んだブロック（<b>${names}</b>）を爆弾に設定しますか？
     </p>
@@ -441,11 +494,7 @@ function openSetupConfirmModal(p, picks) {
 
     if (state.vsCpu) {
       setupCpuBombs();
-      state.phase = 'PLAY';
-      state.turn = 'A';
-      state.modeSelected = false;
-      log(`対局開始（vs CPU / ${DIFF_CONFIG[state.difficulty].label}）`);
-      render();
+      startPlayWithRandomTurn();
       return;
     }
 
@@ -453,10 +502,7 @@ function openSetupConfirmModal(p, picks) {
       state.phase = 'SETUP_B';
       openHandoff('B', '爆弾を3つ選択してください（重複可）', render);
     } else {
-      state.phase = 'PLAY';
-      state.turn = 'A';
-      state.modeSelected = false;
-      openHandoff('A', '対戦を開始します', render);
+      startPlayWithRandomTurn();
     }
   };
 }
@@ -480,20 +526,7 @@ function handleBlockClick(id) {
 
     render();
     if (state.setupPicks[p].length === 3) {
-      if (state.vsCpu && p === 'A') {
-        state.setupPicks.A.forEach(x => {
-          state.bombs.A.add(x);
-          state.initialBombs.A.add(x);
-        });
-        setupCpuBombs();
-        state.phase = 'PLAY';
-        state.turn = 'A';
-        state.modeSelected = false;
-        log(`対局開始（vs CPU / ${DIFF_CONFIG[state.difficulty].label}）`);
-        render();
-      } else {
-        openSetupConfirmModal(p, [...state.setupPicks[p]]);
-      }
+      openSetupConfirmModal(p, [...state.setupPicks[p]]);
     }
     return;
   }
@@ -516,8 +549,8 @@ function executeAction(p, actionMode, id) {
     const hit = state.bombs.A.has(id) || state.bombs.B.has(id);
     if (hit) {
       state.scores[p] = 0;
-      state.hitCounts[p] += 1;
       state.explodedIds.add(id);
+      recordHit(id, p);
       triggerHitEffect(labelOf(p));
       log(`${labelOf(p)} が ${blockLabel(id)} をセレクト → 💥被弾（0点・引いた扱い）`, id);
     } else {
@@ -548,8 +581,8 @@ function executeAction(p, actionMode, id) {
     const hit = state.bombs.A.has(id) || state.bombs.B.has(id);
     if (hit) {
       state.scores[opp] = 0;
-      state.hitCounts[opp] += 1;
       state.explodedIds.add(id);
+      recordHit(id, opp);
       triggerHitEffect(labelOf(opp));
       log(`${labelOf(p)} が ${blockLabel(id)} をコール → ${labelOf(opp)} 被弾（0点・引いた扱い）`, id);
     } else {
@@ -779,6 +812,8 @@ function render() {
   document.getElementById('hit-counts').textContent = `被弾 A: ${hitsA} / B: ${hitsB}`;
   document.getElementById('streak-info').textContent = `連続B: ${streak} / 5`;
   document.getElementById('diff-badge').textContent = state.vsCpu ? `難易度: ${DIFF_CONFIG[state.difficulty].label}` : '2P対戦';
+
+  renderHitHistory(snap ? snap.hitRecords : state.hitRecords);
 
   const isHumanTurn = state.phase === 'PLAY' && (!state.vsCpu || activeTurnPlayer === 'A');
   document.getElementById('btn-A').disabled = !isHumanTurn;
