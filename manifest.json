@@ -1,0 +1,8 @@
+{
+  "name": "倒れないジェンガ",
+  "short_name": "倒れないジェンガ",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#14171f",
+  "theme_color": "#14171f"
+}

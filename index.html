@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<link rel="manifest" href="./manifest.json" />
+
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="./manifest.json" />
+  <title>倒れないジェンガ</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #14171f; color: #f1f5f9; margin: 0; padding: 18px; }
+    .wrap { max-width: 1000px; margin: 0 auto; }
+    .hud { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; background: #1e2433; padding: 14px 18px; border-radius: 12px; margin-bottom: 14px; }
+    .scores { display: flex; gap: 16px; font-weight: 700; align-items: center; flex-wrap: wrap; }
+    .active-p { color: #38bdf8; text-decoration: underline; }
+    .modes, .replay-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button { background: #334155; color: #fff; border: none; padding: 9px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; }
+    button:hover:not(:disabled) { background: #475569; }
+    button:disabled { opacity: 0.35; cursor: not-allowed; }
+    button.primary { background: #0284c7; }
+    button.primary:hover:not(:disabled) { background: #0369a1; }
+    button.selected-mode { outline: 2px solid #38bdf8; }
+    .tower { display: flex; flex-direction: column-reverse; gap: 6px; background: #1e2433; padding: 16px; border-radius: 12px; }
+    .row { display: grid; grid-template-columns: 54px 1fr 1fr 1fr; gap: 8px; align-items: center; }
+    .row-label { font-size: 12px; color: #94a3b8; text-align: right; padding-right: 4px; }
+    .block { height: 42px; border-radius: 7px; border: 1px solid #475569; background: #cbd5e1; color: #0f172a; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 13px; }
+    .block.removed { background: #0f172a; border-style: dashed; border-color: #334155; color: #64748b; cursor: default; }
+    .block.mine-bomb { box-shadow: inset 0 0 0 3px #f59e0b; }
+    .block.reveal-a { background: #fef08a; border: 2px solid #eab308; color: #0f172a; }
+    .block.reveal-b { background: #fecaca; border: 2px solid #ef4444; color: #0f172a; }
+    .block.reveal-both { background: #e9d5ff; border: 2px solid #a855f7; color: #0f172a; }
+    .block.exploded { outline: 3px solid #f43f5e; }
+    .block.last-acted { outline: 3px solid #38bdf8; z-index: 2; }
+    .panel { margin-top: 14px; background: #1e2433; padding: 16px; border-radius: 12px; }
+    .log { max-height: 190px; overflow-y: auto; font-size: 13px; color: #cbd5e1; line-height: 1.65; }
+    .overlay { position: fixed; inset: 0; background: rgba(10,12,18,0.92); display: flex; align-items: center; justify-content: center; z-index: 50; }
+    .modal { background: #1e2433; padding: 26px; border-radius: 14px; max-width: 500px; width: 92%; text-align: center; border: 1px solid #334155; }
+    .badge { font-size: 10px; padding: 2px 5px; border-radius: 4px; background: #0f172a; color: #fbbf24; }
+    .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; margin-top: 10px; color: #cbd5e1; }
+    .legend span { display: inline-flex; align-items: center; gap: 4px; }
+    .dot { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hud">
+    <div class="scores">
+      <span id="pA-score">Player A: 0</span>
+      <span id="pB-score">CPU (B): 0</span>
+      <span id="streak-info">連続B: 0 / 5</span>
+      <span id="diff-badge" class="badge">難易度: -</span>
+    </div>
+    <div class="modes">
+      <button id="btn-A" class="primary">A: セレクト</button>
+      <button id="btn-B">B: チェック</button>
+      <button id="btn-C">C: コール</button>
+      <button id="btn-reset">新規対局</button>
+    </div>
+  </div>
+
+  <div class="tower" id="tower"></div>
+  <div class="legend" id="reveal-legend" style="display:none;">
+    <span><i class="dot" style="background:#fef08a;"></i>初期A爆弾</span>
+    <span><i class="dot" style="background:#fecaca;"></i>初期B爆弾</span>
+    <span><i class="dot" style="background:#e9d5ff;"></i>重複爆弾(A+B)</span>
+    <span><i class="dot" style="border:2px solid #f43f5e;"></i>被弾</span>
+    <span><i class="dot" style="border:2px solid #38bdf8;"></i>対象ブロック</span>
+  </div>
+
+  <div class="panel" id="replay-panel" style="display:none;">
+    <div style="font-weight:700; margin-bottom:8px;">ターン再生（リプレイ）</div>
+    <div class="replay-bar">
+      <button id="rep-prev">◀ 前の手</button>
+      <button id="rep-play">▶ 自動再生</button>
+      <button id="rep-next">次の手 ▶</button>
+      <button id="rep-latest">最新盤面</button>
+      <span id="rep-label" style="font-size:13px; color:#94a3b8; margin-left:6px;">0 / 0</span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div id="status-msg" style="font-weight:700; margin-bottom:8px;"></div>
+    <div class="log" id="log"></div>
+  </div>
+</div>
+
+<div class="overlay" id="overlay" style="display:none;">
+  <div class="modal" id="modal-content"></div>
+</div>
+
+<script>
+const ROWS = 10, COLS = 3;
+const COL_NAMES = ['L', 'C', 'R'];
+const DIFF_CONFIG = {
+  easy:   { label: '初級', checkProb: 0.08, callKnownProb: 0.35, suspicionGain: 1.0, smartDisarm: false, endGameWin: false },
+  normal: { label: '中級', checkProb: 0.24, callKnownProb: 0.78, suspicionGain: 2.2, smartDisarm: true,  endGameWin: false },
+  hard:   { label: '上級', checkProb: 0.38, callKnownProb: 1.00, suspicionGain: 3.5, smartDisarm: true,  endGameWin: true  }
+};
+
+const state = {
+  vsCpu: true,
+  difficulty: 'normal',
+  phase: 'TITLE',
+  setupPicks: { A: [], B: [] },
+  turn: 'A',
+  mode: 'A',
+  scores: { A: 0, B: 0 },
+  checkStreak: 0,
+  initialBombs: { A: new Set(), B: new Set() },
+  bombs: { A: new Set(), B: new Set() },
+  known: { A: {}, B: {} },
+  cpuSuspicion: Array(ROWS * COLS).fill(1),
+  explodedIds: new Set(),
+  blocks: [],
+  logs: [],
+  snapshots: [],
+  replayIndex: null,
+  replayTimer: null
+};
+
+const other = p => (p === 'A' ? 'B' : 'A');
+const rowOf = id => Math.floor(id / COLS);
+const colOf = id => id % COLS;
+const blockLabel = id => `${rowOf(id) + 1}${COL_NAMES[colOf(id)]}`;
+const labelOf = p => (p === 'A' ? 'Player A' : (state.vsCpu ? 'CPU (B)' : 'Player B'));
+
+function canRemove(id) {
+  if (!state.blocks[id]?.present) return false;
+  const r = rowOf(id);
+  const c = colOf(id);
+  const centerPresent = state.blocks[r * COLS + 1].present;
+
+  // Cが抜かれた段は、LもRも引けない
+  if (!centerPresent && (c === 0 || c === 2)) return false;
+
+  let count = 0;
+  for (let i = 0; i < COLS; i++) if (state.blocks[r * COLS + i].present) count++;
+  return count > 1;
+}
+
+function getRemovableIds() {
+  return state.blocks.filter(b => canRemove(b.id)).map(b => b.id);
+}
+
+function recordSnapshot(text, focusId = null) {
+  state.snapshots.push({
+    text,
+    focusId,
+    present: state.blocks.map(b => b.present),
+    scores: { ...state.scores },
+    checkStreak: state.checkStreak,
+    exploded: [...state.explodedIds]
+  });
+}
+
+function log(msg, focusId = null) {
+  state.logs.unshift(`T${state.logs.length + 1}: ${msg}`);
+  document.getElementById('log').innerHTML = state.logs.map(x => `<div>・${x}</div>`).join('');
+  recordSnapshot(msg, focusId);
+}
+
+function stopReplay() {
+  if (state.replayTimer) {
+    clearInterval(state.replayTimer);
+    state.replayTimer = null;
+  }
+  document.getElementById('rep-play').textContent = '▶ 自動再生';
+}
+
+function showModeSelect() {
+  stopReplay();
+  state.phase = 'TITLE';
+  state.replayIndex = null;
+  document.getElementById('replay-panel').style.display = 'none';
+  const ov = document.getElementById('overlay');
+  ov.style.display = 'flex';
+  document.getElementById('modal-content').innerHTML = `
+    <h2>倒れないジェンガ</h2>
+    <p style="color:#cbd5e1; font-size:14px;">対戦形式とCPU難易度を選択してください</p>
+    <div style="margin:12px 0;">
+      <div style="font-size:12px; color:#94a3b8; margin-bottom:6px;">CPU難易度（vs CPU時）</div>
+      <div style="display:flex; gap:8px; justify-content:center;" id="diff-btns">
+        <button data-diff="easy">初級</button>
+        <button data-diff="normal" class="selected-mode">中級</button>
+        <button data-diff="hard">上級</button>
+      </div>
+    </div>
+    <div style="display:flex; gap:10px; justify-content:center; margin-top:18px;">
+      <button class="primary" id="start-cpu">vs CPU</button>
+      <button id="start-pvp">2人対戦（パス＆プレイ）</button>
+    </div>
+  `;
+  document.querySelectorAll('#diff-btns button').forEach(btn => {
+    btn.onclick = () => {
+      state.difficulty = btn.dataset.diff;
+      document.querySelectorAll('#diff-btns button').forEach(b => b.classList.remove('selected-mode'));
+      btn.classList.add('selected-mode');
+    };
+  });
+  document.getElementById('start-cpu').onclick = () => initGame(true);
+  document.getElementById('start-pvp').onclick = () => initGame(false);
+}
+
+function initGame(vsCpu) {
+  stopReplay();
+  state.vsCpu = vsCpu;
+  state.phase = 'SETUP_A';
+  state.setupPicks = { A: [], B: [] };
+  state.turn = 'A';
+  state.mode = 'A';
+  state.scores = { A: 0, B: 0 };
+  state.checkStreak = 0;
+  state.initialBombs = { A: new Set(), B: new Set() };
+  state.bombs = { A: new Set(), B: new Set() };
+  state.known = { A: {}, B: {} };
+  state.cpuSuspicion = Array(ROWS * COLS).fill(1);
+  state.explodedIds = new Set();
+  state.blocks = Array.from({ length: ROWS * COLS }, (_, id) => ({ id, present: true }));
+  state.logs = [];
+  state.snapshots = [];
+  state.replayIndex = null;
+  document.getElementById('reveal-legend').style.display = 'none';
+  document.getElementById('replay-panel').style.display = 'none';
+  document.getElementById('log').innerHTML = '';
+
+  if (vsCpu) {
+    document.getElementById('overlay').style.display = 'none';
+    render();
+  } else {
+    openHandoff('A', '爆弾を3つ選択してください（重複可）', render);
+  }
+}
+
+function openHandoff(forPlayer, title, onReady) {
+  const ov = document.getElementById('overlay');
+  ov.style.display = 'flex';
+  document.getElementById('modal-content').innerHTML = `
+    <h3>Player ${forPlayer} に画面を渡してください</h3>
+    <p style="color:#cbd5e1;">${title}</p>
+    <button class="primary" id="handoff-ok">表示する</button>
+  `;
+  document.getElementById('handoff-ok').onclick = () => {
+    ov.style.display = 'none';
+    onReady();
+  };
+}
+
+function setupCpuBombs() {
+  const pool = Array.from({ length: ROWS * COLS }, (_, i) => i);
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const picks = pool.slice(0, 3);
+  picks.forEach(id => {
+    state.bombs.B.add(id);
+    state.initialBombs.B.add(id);
+  });
+}
+
+function handleBlockClick(id) {
+  if (state.phase === 'END') return;
+  if (state.phase === 'SETUP_A' || state.phase === 'SETUP_B') {
+    const p = state.phase === 'SETUP_A' ? 'A' : 'B';
+    const picks = state.setupPicks[p];
+    if (picks.includes(id)) state.setupPicks[p] = picks.filter(x => x !== id);
+    else if (picks.length < 3) picks.push(id);
+
+    if (state.setupPicks[p].length === 3) {
+      picks.forEach(x => {
+        state.bombs[p].add(x);
+        state.initialBombs[p].add(x);
+      });
+      if (state.vsCpu) {
+        setupCpuBombs();
+        state.phase = 'PLAY';
+        state.turn = 'A';
+        log(`対局開始（vs CPU / ${DIFF_CONFIG[state.difficulty].label}）`);
+        render();
+        return;
+      }
+      if (p === 'A') {
+        state.phase = 'SETUP_B';
+        openHandoff('B', '爆弾を3つ選択してください（重複可）', render);
+      } else {
+        state.phase = 'PLAY';
+        state.turn = 'A';
+        openHandoff('A', '対戦を開始します', render);
+      }
+    }
+    render();
+    return;
+  }
+
+  if (state.phase !== 'PLAY') return;
+  if (state.vsCpu && state.turn === 'B') return;
+  executeAction(state.turn, state.mode, id);
+}
+
+function executeAction(p, actionMode, id) {
+  const opp = other(p);
+
+  if (actionMode === 'A') {
+    if (!canRemove(id)) return;
+    state.checkStreak = 0;
+    state.blocks[id].present = false;
+    const hit = state.bombs.A.has(id) || state.bombs.B.has(id);
+    if (hit) {
+      state.scores[p] = 0;
+      state.explodedIds.add(id);
+      log(`${labelOf(p)} が ${blockLabel(id)} をセレクト → 💥被弾（0点）`, id);
+    } else {
+      state.scores[p] += 1;
+      log(`${labelOf(p)} が ${blockLabel(id)} をセレクト → +1点（計${state.scores[p]}）`, id);
+    }
+    render();
+    afterTurn(p);
+  } else if (actionMode === 'B') {
+    if (state.scores[p] < 1 || !state.blocks[id].present) return;
+    state.checkStreak += 1;
+    if (state.checkStreak >= 5) {
+      log(`5回連続チェック達成 → 終了`, id);
+      finishGame('5回連続チェックによる終了');
+      return;
+    }
+    if (state.vsCpu && p === 'B') cpuResolveCheck(id);
+    else openCheckModal(id, p);
+  } else if (actionMode === 'C') {
+    if (!canRemove(id) || state.bombs[p].has(id)) return;
+    state.checkStreak = 0;
+    state.blocks[id].present = false;
+    const hit = state.bombs.A.has(id) || state.bombs.B.has(id);
+    if (hit) {
+      state.scores[opp] = 0;
+      state.explodedIds.add(id);
+      log(`${labelOf(p)} が ${blockLabel(id)} をコール → ${labelOf(opp)} 被弾（0点）`, id);
+    } else {
+      state.scores[opp] += 1;
+      if (p === 'A') state.cpuSuspicion[id] = 0;
+      log(`${labelOf(p)} が ${blockLabel(id)} をコール → ${labelOf(opp)} +1点`, id);
+    }
+    render();
+    afterTurn(p);
+  }
+}
+
+function openCheckModal(id, p) {
+  const bombSet = new Set();
+  if (state.bombs.A.has(id)) bombSet.add('A');
+  if (state.bombs.B.has(id)) bombSet.add('B');
+
+  const ov = document.getElementById('overlay');
+  ov.style.display = 'flex';
+
+  if (bombSet.size === 0) {
+    state.known[p][id] = { bombs: new Set() };
+    log(`${labelOf(p)} が ${blockLabel(id)} をチェック → 通常`, id);
+    document.getElementById('modal-content').innerHTML = `
+      <h3>チェック結果：通常ブロック</h3>
+      <p>${blockLabel(id)} に爆弾はありませんでした。</p>
+      <button class="primary" id="close-m">ターン終了</button>
+    `;
+    document.getElementById('close-m').onclick = () => { ov.style.display = 'none'; afterTurn(p); };
+    return;
+  }
+
+  state.known[p][id] = { bombs: new Set(bombSet) };
+  const label = [...bombSet].join('・');
+  let buttons = '';
+  if (bombSet.has('A')) buttons += `<button class="primary" data-disarm="A">Aの爆弾を解除</button>`;
+  if (bombSet.has('B')) buttons += `<button class="primary" data-disarm="B">Bの爆弾を解除</button>`;
+  buttons += `<button data-disarm="NONE">解除しない</button>`;
+
+  document.getElementById('modal-content').innerHTML = `
+    <h3>チェック結果：爆弾発見（${label}）</h3>
+    <p>${blockLabel(id)} の解除選択を行ってください。</p>
+    <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">${buttons}</div>
+  `;
+  document.querySelectorAll('[data-disarm]').forEach(btn => {
+    btn.onclick = () => {
+      const choice = btn.dataset.disarm;
+      const cfg = DIFF_CONFIG[state.difficulty];
+      if (choice === 'A' || choice === 'B') {
+        state.bombs[choice].delete(id);
+        log(`${labelOf(p)} が ${blockLabel(id)} の${choice}爆弾を解除`, id);
+      } else {
+        if (p === 'A') state.cpuSuspicion[id] += cfg.suspicionGain;
+        log(`${labelOf(p)} が ${blockLabel(id)} を解除せず温存`, id);
+      }
+      ov.style.display = 'none';
+      afterTurn(p);
+    };
+  });
+}
+
+function cpuResolveCheck(id) {
+  const cfg = DIFF_CONFIG[state.difficulty];
+  const hasA = state.bombs.A.has(id);
+  const hasB = state.bombs.B.has(id);
+  const bombSet = new Set();
+  if (hasA) bombSet.add('A');
+  if (hasB) bombSet.add('B');
+  state.known.B[id] = { bombs: new Set(bombSet) };
+
+  if (bombSet.size === 0) {
+    state.cpuSuspicion[id] = 0;
+    log(`CPU (B) が ${blockLabel(id)} をチェック（秘匿）`, id);
+  } else if (hasA && hasB && cfg.smartDisarm) {
+    state.bombs.A.delete(id);
+    log(`CPU (B) が ${blockLabel(id)} をチェックし操作`, id);
+  } else if (hasA && Math.random() < 0.35) {
+    state.bombs.A.delete(id);
+    log(`CPU (B) が ${blockLabel(id)} をチェックし解除`, id);
+  } else {
+    log(`CPU (B) が ${blockLabel(id)} をチェック（温存）`, id);
+  }
+  render();
+  afterTurn('B');
+}
+
+function runCpuTurn() {
+  if (state.phase !== 'PLAY' || state.turn !== 'B') return;
+  const removable = getRemovableIds();
+  if (removable.length === 0) {
+    finishGame('引けるブロックがなくなったため終了');
+    return;
+  }
+
+  const cfg = DIFF_CONFIG[state.difficulty];
+
+  if (cfg.endGameWin && state.scores.B >= 1 && state.scores.B > state.scores.A && state.checkStreak === 4) {
+    executeAction('B', 'B', removable[0]);
+    return;
+  }
+
+  const knownEnemyBomb = removable.find(id => !state.bombs.B.has(id) && state.known.B[id]?.bombs?.has('A'));
+  if (knownEnemyBomb !== undefined && Math.random() < cfg.callKnownProb) {
+    executeAction('B', 'C', knownEnemyBomb);
+    return;
+  }
+
+  const notMyBomb = removable.filter(id => !state.bombs.B.has(id));
+  const candidates = notMyBomb.length > 0 ? notMyBomb : removable;
+
+  const unknownRemovable = removable.filter(id => !state.known.B[id] && !state.bombs.B.has(id));
+  if (state.scores.B >= 1 && unknownRemovable.length > 0 && state.checkStreak < 4) {
+    if (Math.random() < cfg.checkProb) {
+      if (state.difficulty === 'easy') {
+        executeAction('B', 'B', unknownRemovable[Math.floor(Math.random() * unknownRemovable.length)]);
+      } else {
+        unknownRemovable.sort((a, b) => state.cpuSuspicion[b] - state.cpuSuspicion[a]);
+        executeAction('B', 'B', unknownRemovable[0]);
+      }
+      return;
+    }
+  }
+
+  if (state.difficulty === 'easy') {
+    executeAction('B', 'A', candidates[Math.floor(Math.random() * candidates.length)]);
+    return;
+  }
+
+  if (notMyBomb.length > 0) {
+    const topSusp = [...notMyBomb].sort((a, b) => state.cpuSuspicion[b] - state.cpuSuspicion[a])[0];
+    const threshold = state.difficulty === 'hard' ? 3.2 : 4.2;
+    if (state.cpuSuspicion[topSusp] >= threshold && Math.random() < 0.65) {
+      executeAction('B', 'C', topSusp);
+      return;
+    }
+  }
+
+  candidates.sort((a, b) => {
+    const safeA = state.known.B[a]?.bombs?.size === 0 ? -10 : state.cpuSuspicion[a];
+    const safeB = state.known.B[b]?.bombs?.size === 0 ? -10 : state.cpuSuspicion[b];
+    return safeA - safeB;
+  });
+  executeAction('B', 'A', candidates[0]);
+}
+
+function afterTurn(currentPlayer) {
+  if (state.phase === 'END') return;
+  if (getRemovableIds().length === 0) {
+    finishGame('引けるブロックがなくなったため終了');
+    return;
+  }
+  const next = other(currentPlayer);
+  state.turn = next;
+  state.mode = 'A';
+
+  if (state.vsCpu) {
+    render();
+    if (next === 'B') setTimeout(runCpuTurn, 600);
+  } else {
+    openHandoff(next, `あなたのターンです（A/B/Cを選択）`, render);
+    render();
+  }
+}
+
+function finishGame(reason) {
+  stopReplay();
+  state.phase = 'END';
+  state.replayIndex = state.snapshots.length - 1;
+  const { A, B } = state.scores;
+  const winner = A > B ? 'Player A の勝利！' : B > A ? `${labelOf('B')} の勝利！` : '引き分け！';
+  document.getElementById('reveal-legend').style.display = 'flex';
+  document.getElementById('replay-panel').style.display = 'block';
+  const ov = document.getElementById('overlay');
+  ov.style.display = 'flex';
+  document.getElementById('modal-content').innerHTML = `
+    <h3>${winner}</h3>
+    <p style="color:#94a3b8; font-size:13px;">${reason}</p>
+    <p style="font-size:18px; font-weight:700;">Player A: ${A} 点 ／ ${labelOf('B')}: ${B} 点</p>
+    <div style="display:flex; gap:10px; justify-content:center; margin-top:14px;">
+      <button class="primary" id="close-res">リプレイ＆開示盤面へ</button>
+      <button id="replay-new">もう一度遊ぶ</button>
+    </div>
+  `;
+  document.getElementById('close-res').onclick = () => { ov.style.display = 'none'; render(); };
+  document.getElementById('replay-new').onclick = showModeSelect;
+  render();
+}
+
+function render() {
+  const isEndReplay = state.phase === 'END' && state.replayIndex !== null;
+  const snap = isEndReplay ? state.snapshots[state.replayIndex] : null;
+
+  const viewPlayer =
+    state.phase === 'SETUP_A' ? 'A' :
+    state.phase === 'SETUP_B' ? 'B' :
+    (state.vsCpu && state.phase === 'PLAY') ? 'A' :
+    state.turn;
+
+  const activeTurnPlayer = state.turn;
+  const scoreA = snap ? snap.scores.A : state.scores.A;
+  const scoreB = snap ? snap.scores.B : state.scores.B;
+  const streak = snap ? snap.checkStreak : state.checkStreak;
+
+  document.getElementById('pA-score').className = activeTurnPlayer === 'A' && state.phase === 'PLAY' ? 'active-p' : '';
+  document.getElementById('pB-score').className = activeTurnPlayer === 'B' && state.phase === 'PLAY' ? 'active-p' : '';
+  document.getElementById('pA-score').textContent = `Player A: ${scoreA}`;
+  document.getElementById('pB-score').textContent = `${labelOf('B')}: ${scoreB}`;
+  document.getElementById('streak-info').textContent = `連続B: ${streak} / 5`;
+  document.getElementById('diff-badge').textContent = state.vsCpu ? `難易度: ${DIFF_CONFIG[state.difficulty].label}` : '2P対戦';
+
+  const isHumanTurn = state.phase === 'PLAY' && (!state.vsCpu || activeTurnPlayer === 'A');
+  document.getElementById('btn-A').disabled = !isHumanTurn;
+  document.getElementById('btn-B').disabled = !isHumanTurn || state.scores[activeTurnPlayer] < 1;
+  document.getElementById('btn-C').disabled = !isHumanTurn;
+
+  if (state.phase === 'END') {
+    const total = Math.max(0, state.snapshots.length - 1);
+    const idx = state.replayIndex ?? total;
+    document.getElementById('rep-label').textContent = `${idx} / ${total}（${snap?.text || ''}）`;
+    document.getElementById('rep-prev').disabled = idx <= 0;
+    document.getElementById('rep-next').disabled = idx >= total;
+  }
+
+  const tower = document.getElementById('tower');
+  tower.innerHTML = '';
+  for (let r = 0; r < ROWS; r++) {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'row';
+    const lbl = document.createElement('div');
+    lbl.className = 'row-label';
+    lbl.textContent = `${r + 1}段`;
+    rowEl.appendChild(lbl);
+
+    for (let c = 0; c < COLS; c++) {
+      const id = r * COLS + c;
+      const present = snap ? snap.present[id] : state.blocks[id].present;
+      const explodedSet = snap ? new Set(snap.exploded) : state.explodedIds;
+      const btn = document.createElement('button');
+      btn.className = 'block' + (present ? '' : ' removed');
+
+      const isSetupPick =
+        (state.phase === 'SETUP_A' && state.setupPicks.A.includes(id)) ||
+        (state.phase === 'SETUP_B' && state.setupPicks.B.includes(id));
+
+      const myBombOwner = (state.vsCpu && state.phase === 'PLAY') ? 'A' : viewPlayer;
+      const isMyBomb = state.bombs[myBombOwner]?.has(id) ?? false;
+
+      if (state.phase === 'END') {
+        const initA = state.initialBombs.A.has(id);
+        const initB = state.initialBombs.B.has(id);
+        if (initA && initB) btn.classList.add('reveal-both');
+        else if (initA) btn.classList.add('reveal-a');
+        else if (initB) btn.classList.add('reveal-b');
+        if (explodedSet.has(id)) btn.classList.add('exploded');
+        if (snap && snap.focusId === id) btn.classList.add('last-acted');
+      } else if (isSetupPick || (state.phase === 'PLAY' && isMyBomb)) {
+        btn.classList.add('mine-bomb');
+      }
+
+      let badge = '';
+      if (state.phase === 'END') {
+        const initA = state.initialBombs.A.has(id);
+        const initB = state.initialBombs.B.has(id);
+        if (initA && initB) badge += `<span class="badge">重複AB</span>`;
+        else if (initA) badge += `<span class="badge">初期A</span>`;
+        else if (initB) badge += `<span class="badge">初期B</span>`;
+        if (explodedSet.has(id)) badge += `<span class="badge">💥</span>`;
+      } else if (state.phase === 'PLAY') {
+        if (isMyBomb) badge += `<span class="badge">自爆弾</span>`;
+        const knownMap = state.known[myBombOwner]?.[id]?.bombs;
+        if (knownMap?.size) {
+          badge += `<span class="badge">検:${[...knownMap].join('')}</span>`;
+        }
+      }
+
+      btn.innerHTML = `${blockLabel(id)} ${badge}`;
+      if (isHumanTurn && present) {
+        if (state.mode === 'A' && !canRemove(id)) btn.disabled = true;
+        if (state.mode === 'C' && (!canRemove(id) || state.bombs[activeTurnPlayer].has(id))) btn.disabled = true;
+      }
+      btn.onclick = () => handleBlockClick(id);
+      rowEl.appendChild(btn);
+    }
+    tower.appendChild(rowEl);
+  }
+
+  const status = document.getElementById('status-msg');
+  if (state.phase === 'SETUP_A') status.textContent = `爆弾配置：Player A（${state.setupPicks.A.length}/3 選択中）`;
+  else if (state.phase === 'SETUP_B') status.textContent = `爆弾配置：Player B（${state.setupPicks.B.length}/3 選択中）`;
+  else if (state.phase === 'PLAY') {
+    status.textContent = (state.vsCpu && activeTurnPlayer === 'B')
+      ? `CPU (${DIFF_CONFIG[state.difficulty].label}) が思考中...`
+      : `${labelOf(activeTurnPlayer)} のターン — モード: ${state.mode}`;
+  } else status.textContent = `リプレイ表示中（${snap?.text || '対局終了'}）`;
+}
+
+document.getElementById('btn-A').onclick = () => { state.mode = 'A'; render(); };
+document.getElementById('btn-B').onclick = () => { state.mode = 'B'; render(); };
+document.getElementById('btn-C').onclick = () => { state.mode = 'C'; render(); };
+document.getElementById('btn-reset').onclick = showModeSelect;
+
+document.getElementById('rep-prev').onclick = () => { stopReplay(); state.replayIndex = Math.max(0, (state.replayIndex ?? 0) - 1); render(); };
+document.getElementById('rep-next').onclick = () => { stopReplay(); state.replayIndex = Math.min(state.snapshots.length - 1, (state.replayIndex ?? 0) + 1); render(); };
+document.getElementById('rep-latest').onclick = () => { stopReplay(); state.replayIndex = state.snapshots.length - 1; render(); };
+document.getElementById('rep-play').onclick = () => {
+  if (state.replayTimer) { stopReplay(); return; }
+  if (state.replayIndex >= state.snapshots.length - 1) state.replayIndex = 0;
+  document.getElementById('rep-play').textContent = '⏸ 停止';
+  state.replayTimer = setInterval(() => {
+    if (state.replayIndex < state.snapshots.length - 1) {
+      state.replayIndex += 1;
+      render();
+    } else {
+      stopReplay();
+    }
+  }, 850);
+};
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js'));
+}
+
+showModeSelect();
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js'));
+}
+
+</script>
+</body>
+</html>
