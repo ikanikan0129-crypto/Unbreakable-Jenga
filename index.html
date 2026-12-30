@@ -92,7 +92,7 @@
       <span id="pA-score">Player A: 0</span>
       <span id="pB-score">CPU (B): 0</span>
       <span id="hit-counts" class="hit-stat">被弾 A: 0 / B: 0</span>
-      <span id="streak-info">連続B: 0 / 5</span>
+      <span id="streak-info">連続B: 0 / 5（次1pt）</span>
       <span id="diff-badge" class="badge">難易度: -</span>
     </div>
     <div class="modes">
@@ -170,10 +170,11 @@ const state = {
   modeSelected: false,
   scores: { A: 0, B: 0 },
   hitCounts: { A: 0, B: 0 },
-  hitRecords: [], // { blockId, victim, turn }
+  hitRecords: [],
   checkStreak: 0,
   initialBombs: { A: new Set(), B: new Set() },
   bombs: { A: new Set(), B: new Set() },
+  disarmedBombs: { A: new Set(), B: new Set() }, // 相手に解除された爆弾（オーナー秘匿用）
   known: { A: {}, B: {} },
   checkedBy: {},
   checkRecords: [],
@@ -192,6 +193,7 @@ const rowOf = id => Math.floor(id / COLS);
 const colOf = id => id % COLS;
 const blockLabel = id => `${rowOf(id) + 1}${COL_NAMES[colOf(id)]}`;
 const labelOf = p => (p === 'A' ? 'Player A' : (state.vsCpu ? 'CPU (B)' : 'Player B'));
+const getCheckCost = () => state.checkStreak + 1;
 
 function shuffleArray(arr) {
   const copy = [...arr];
@@ -272,12 +274,13 @@ function renderHitHistory(records = state.hitRecords) {
     .join('');
 }
 
-function recordCheck(id, p) {
+function recordCheck(id, p, cost) {
   if (!state.checkedBy[id]) state.checkedBy[id] = new Set();
   state.checkedBy[id].add(p);
   state.checkRecords.unshift({
     blockId: id,
     by: p,
+    cost,
     turn: state.logs.length + 1
   });
   renderCheckHistory();
@@ -290,7 +293,7 @@ function renderCheckHistory() {
     return;
   }
   el.innerHTML = state.checkRecords
-    .map(r => `<span class="check-chip">${blockLabel(r.blockId)} ← ${labelOf(r.by)}</span>`)
+    .map(r => `<span class="check-chip">${blockLabel(r.blockId)} ← ${labelOf(r.by)}（${r.cost}pt）</span>`)
     .join('');
 }
 
@@ -311,7 +314,7 @@ function openRulesModal(onClose) {
       <li><b>基本：</b>10段×3ブロック（L/C/R）の計30本。開始前に各自3個ずつ爆弾を設定（重複可）。</li>
       <li><b>引き方：</b>1ターン1本。<b>その段が0本にならなければ引き方は自由</b>（Lだけ1本残し・Cだけ1本残し・Rだけ1本残しなども可）。</li>
       <li><b>A セレクト：</b>1本引き抜き+1点。被弾すると<b>持ち点0＆引いた扱い</b>でターン終了。</li>
-      <li><b>B チェック：</b>持ち点1以上で使用可。爆弾の有無に関わらず<b>自分の持ち点1を相手に渡す</b>。爆弾なら「A解除／B解除／解除しない」の3択。</li>
+      <li><b>B チェック：</b>連続数+1点が必要（1回目1pt、2回目2pt…）。爆弾の有無に関わらず<b>消費ポイントを相手に渡す</b>。爆弾なら「A解除／B解除／解除しない」の3択（解除されたことはオーナーに秘匿）。</li>
       <li><b>C コール：</b>自分の爆弾（重複含む）は不可。相手に1本強制引きさせる（被弾で0点・引いた扱い、通常で相手+1）。</li>
       <li><b>終了・勝敗：</b>5連続チェック（A/Cでリセット）または引けるブロック消滅で終了。持ち点が多い方が勝利（同点引き分け）。</li>
     </ul>
@@ -405,6 +408,7 @@ function initGame(vsCpu) {
   state.checkStreak = 0;
   state.initialBombs = { A: new Set(), B: new Set() };
   state.bombs = { A: new Set(), B: new Set() };
+  state.disarmedBombs = { A: new Set(), B: new Set() };
   state.known = { A: {}, B: {} };
   state.checkedBy = {};
   state.checkRecords = [];
@@ -560,18 +564,19 @@ function executeAction(p, actionMode, id) {
     render();
     afterTurn(p);
   } else if (actionMode === 'B') {
-    if (state.scores[p] < 1 || !state.blocks[id].present) return;
-    state.scores[p] -= 1;
-    state.scores[opp] += 1;
+    const cost = getCheckCost();
+    if (state.scores[p] < cost || !state.blocks[id].present) return;
+    state.scores[p] -= cost;
+    state.scores[opp] += cost;
     state.checkStreak += 1;
-    recordCheck(id, p);
+    recordCheck(id, p, cost);
     if (state.checkStreak >= 5) {
-      log(`${labelOf(p)} が ${blockLabel(id)} をチェック（1点譲渡）→ 5回連続チェック達成で終了`, id);
+      log(`${labelOf(p)} が ${blockLabel(id)} をチェック（${cost}点譲渡）→ 5回連続チェック達成で終了`, id);
       finishGame('5回連続チェックによる終了');
       return;
     }
-    if (state.vsCpu && p === 'B') cpuResolveCheck(id);
-    else openCheckModal(id, p);
+    if (state.vsCpu && p === 'B') cpuResolveCheck(id, cost);
+    else openCheckModal(id, p, cost);
   } else if (actionMode === 'C') {
     if (!canRemove(id) || state.bombs[p].has(id)) return;
     state.checkStreak = 0;
@@ -595,7 +600,12 @@ function executeAction(p, actionMode, id) {
   }
 }
 
-function openCheckModal(id, p) {
+function disarmBombSecretly(owner, id) {
+  state.bombs[owner].delete(id);
+  state.disarmedBombs[owner].add(id);
+}
+
+function openCheckModal(id, p, cost) {
   const opp = other(p);
   const bombSet = new Set();
   if (state.bombs.A.has(id)) bombSet.add('A');
@@ -606,10 +616,10 @@ function openCheckModal(id, p) {
 
   if (bombSet.size === 0) {
     state.known[p][id] = { bombs: new Set() };
-    log(`${labelOf(p)} が ${blockLabel(id)} をチェック（${labelOf(opp)}へ1点譲渡）→ 通常`, id);
+    log(`${labelOf(p)} が ${blockLabel(id)} をチェック（${cost}点譲渡）→ 通常`, id);
     document.getElementById('modal-content').innerHTML = `
       <h3>チェック結果：通常ブロック</h3>
-      <p>${blockLabel(id)} に爆弾はありませんでした。<br>持ち点1を ${labelOf(opp)} に渡しました。</p>
+      <p>${blockLabel(id)} に爆弾はありませんでした。<br>持ち点${cost}を ${labelOf(opp)} に渡しました。</p>
       <button class="primary" id="close-m">ターン終了</button>
     `;
     document.getElementById('close-m').onclick = () => { ov.style.display = 'none'; afterTurn(p); };
@@ -625,7 +635,7 @@ function openCheckModal(id, p) {
 
   document.getElementById('modal-content').innerHTML = `
     <h3>チェック結果：爆弾発見（${label}）</h3>
-    <p>${blockLabel(id)} の解除選択を行ってください。<br>（持ち点1を ${labelOf(opp)} に譲渡済み）</p>
+    <p>${blockLabel(id)} の解除選択を行ってください。<br>（持ち点${cost}を ${labelOf(opp)} に譲渡済み／解除はオーナーに秘匿）</p>
     <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">${buttons}</div>
   `;
   document.querySelectorAll('[data-disarm]').forEach(btn => {
@@ -633,11 +643,11 @@ function openCheckModal(id, p) {
       const choice = btn.dataset.disarm;
       const cfg = DIFF_CONFIG[state.difficulty];
       if (choice === 'A' || choice === 'B') {
-        state.bombs[choice].delete(id);
-        log(`${labelOf(p)} が ${blockLabel(id)} をチェック（1点譲渡）→ ${choice}爆弾を解除`, id);
+        disarmBombSecretly(choice, id);
+        log(`${labelOf(p)} が ${blockLabel(id)} をチェック（${cost}点譲渡）→ ${choice}爆弾を解除（秘匿）`, id);
       } else {
         if (p === 'A') state.cpuSuspicion[id] += cfg.suspicionGain;
-        log(`${labelOf(p)} が ${blockLabel(id)} をチェック（1点譲渡）→ 解除せず温存`, id);
+        log(`${labelOf(p)} が ${blockLabel(id)} をチェック（${cost}点譲渡）→ 解除せず温存`, id);
       }
       ov.style.display = 'none';
       afterTurn(p);
@@ -645,7 +655,7 @@ function openCheckModal(id, p) {
   });
 }
 
-function cpuResolveCheck(id) {
+function cpuResolveCheck(id, cost) {
   const cfg = DIFF_CONFIG[state.difficulty];
   const hasA = state.bombs.A.has(id);
   const hasB = state.bombs.B.has(id);
@@ -656,15 +666,15 @@ function cpuResolveCheck(id) {
 
   if (bombSet.size === 0) {
     state.cpuSuspicion[id] = 0;
-    log(`CPU (B) が ${blockLabel(id)} をチェック（Player Aへ1点譲渡・秘匿）`, id);
+    log(`CPU (B) が ${blockLabel(id)} をチェック（${cost}点譲渡・秘匿）`, id);
   } else if (hasA && hasB && cfg.smartDisarm) {
-    state.bombs.A.delete(id);
-    log(`CPU (B) が ${blockLabel(id)} をチェック（Player Aへ1点譲渡・操作）`, id);
+    disarmBombSecretly('A', id);
+    log(`CPU (B) が ${blockLabel(id)} をチェック（${cost}点譲渡・操作）`, id);
   } else if (hasA && Math.random() < 0.35) {
-    state.bombs.A.delete(id);
-    log(`CPU (B) が ${blockLabel(id)} をチェック（Player Aへ1点譲渡・解除）`, id);
+    disarmBombSecretly('A', id);
+    log(`CPU (B) が ${blockLabel(id)} をチェック（${cost}点譲渡・解除）`, id);
   } else {
-    log(`CPU (B) が ${blockLabel(id)} をチェック（Player Aへ1点譲渡・温存）`, id);
+    log(`CPU (B) が ${blockLabel(id)} をチェック（${cost}点譲渡・温存）`, id);
   }
   render();
   afterTurn('B');
@@ -691,8 +701,9 @@ function runCpuTurn() {
   }
 
   const cfg = DIFF_CONFIG[state.difficulty];
+  const cost = getCheckCost();
 
-  if (cfg.endGameWin && state.scores.B >= 1 && state.scores.B > state.scores.A && state.checkStreak === 4) {
+  if (cfg.endGameWin && state.scores.B >= cost && state.scores.B > state.scores.A && state.checkStreak === 4) {
     const pool = shuffleArray(removable);
     executeAction('B', 'B', pool[0]);
     return;
@@ -710,7 +721,7 @@ function runCpuTurn() {
   const candidates = notMyBomb.length > 0 ? notMyBomb : removable;
 
   const unknownRemovable = removable.filter(id => !state.known.B[id] && !state.bombs.B.has(id));
-  if (state.scores.B >= 1 && unknownRemovable.length > 0 && state.checkStreak < 4) {
+  if (state.scores.B >= cost && unknownRemovable.length > 0 && state.checkStreak < 4) {
     if (Math.random() < cfg.checkProb) {
       if (state.difficulty === 'easy') {
         const pool = shuffleArray(unknownRemovable);
@@ -803,6 +814,7 @@ function render() {
   const hitsA = snap ? snap.hitCounts.A : state.hitCounts.A;
   const hitsB = snap ? snap.hitCounts.B : state.hitCounts.B;
   const streak = snap ? snap.checkStreak : state.checkStreak;
+  const nextCost = streak + 1;
   const lastPulledId = snap ? snap.lastPulledId : state.lastPulledId;
 
   document.getElementById('pA-score').className = activeTurnPlayer === 'A' && state.phase === 'PLAY' ? 'active-p' : '';
@@ -810,14 +822,14 @@ function render() {
   document.getElementById('pA-score').textContent = `Player A: ${scoreA}`;
   document.getElementById('pB-score').textContent = `${labelOf('B')}: ${scoreB}`;
   document.getElementById('hit-counts').textContent = `被弾 A: ${hitsA} / B: ${hitsB}`;
-  document.getElementById('streak-info').textContent = `連続B: ${streak} / 5`;
+  document.getElementById('streak-info').textContent = `連続B: ${streak} / 5（次${nextCost}pt）`;
   document.getElementById('diff-badge').textContent = state.vsCpu ? `難易度: ${DIFF_CONFIG[state.difficulty].label}` : '2P対戦';
 
   renderHitHistory(snap ? snap.hitRecords : state.hitRecords);
 
   const isHumanTurn = state.phase === 'PLAY' && (!state.vsCpu || activeTurnPlayer === 'A');
   document.getElementById('btn-A').disabled = !isHumanTurn;
-  document.getElementById('btn-B').disabled = !isHumanTurn || state.scores[activeTurnPlayer] < 1;
+  document.getElementById('btn-B').disabled = !isHumanTurn || state.scores[activeTurnPlayer] < getCheckCost();
   document.getElementById('btn-C').disabled = !isHumanTurn;
 
   const highlightMode = isHumanTurn && state.modeSelected;
@@ -860,7 +872,8 @@ function render() {
         (state.phase === 'SETUP_B' && state.setupPicks.B.includes(id));
 
       const myBombOwner = (state.vsCpu && state.phase === 'PLAY') ? 'A' : viewPlayer;
-      const isMyBomb = state.bombs[myBombOwner]?.has(id) ?? false;
+      // 対局中は「解除されたこと」を悟られないよう初期爆弾ベースで自爆弾表示を維持
+      const isMyBombDisplay = state.initialBombs[myBombOwner]?.has(id) ?? false;
 
       if (state.phase === 'END') {
         const initA = state.initialBombs.A.has(id);
@@ -872,7 +885,7 @@ function render() {
         if (snap && snap.focusId === id) btn.classList.add('last-acted');
       } else {
         if (lastPulledId === id) btn.classList.add('last-pulled');
-        if (isSetupPick || (state.phase === 'PLAY' && isMyBomb)) {
+        if (isSetupPick || (state.phase === 'PLAY' && isMyBombDisplay)) {
           btn.classList.add('mine-bomb');
         }
       }
@@ -896,9 +909,11 @@ function render() {
         if (initA && initB) badge += `<span class="badge">重複AB</span>`;
         else if (initA) badge += `<span class="badge">初期A</span>`;
         else if (initB) badge += `<span class="badge">初期B</span>`;
+        if (state.disarmedBombs.A.has(id)) badge += `<span class="badge">解A</span>`;
+        if (state.disarmedBombs.B.has(id)) badge += `<span class="badge">解B</span>`;
         if (explodedSet.has(id)) badge += `<span class="badge">💥</span>`;
       } else if (state.phase === 'PLAY') {
-        if (isMyBomb) badge += `<span class="badge">自爆弾</span>`;
+        if (isMyBombDisplay) badge += `<span class="badge">自爆弾</span>`;
         const knownMap = state.known[myBombOwner]?.[id]?.bombs;
         if (knownMap?.size) {
           badge += `<span class="badge">検:${[...knownMap].join('')}</span>`;
