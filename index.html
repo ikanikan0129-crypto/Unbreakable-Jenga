@@ -22,7 +22,7 @@
     .tower { display: flex; flex-direction: column-reverse; gap: 6px; background: #1e2433; padding: 16px; border-radius: 12px; }
     .row { display: grid; grid-template-columns: 54px 1fr 1fr 1fr; gap: 8px; align-items: center; }
     .row-label { font-size: 12px; color: #94a3b8; text-align: right; padding-right: 4px; }
-    .block { height: 42px; border-radius: 7px; border: 1px solid #475569; background: #cbd5e1; color: #0f172a; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 13px; }
+    .block { height: 42px; border-radius: 7px; border: 1px solid #475569; background: #cbd5e1; color: #0f172a; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 13px; position: relative; }
     .block.removed { background: #0f172a; border-style: dashed; border-color: #334155; color: #64748b; cursor: default; }
     .block.removed.taken-a { background: rgba(2, 132, 199, 0.22); border-color: #38bdf8; color: #bae6fd; }
     .block.removed.taken-b { background: rgba(225, 29, 72, 0.22); border-color: #fb7185; color: #fecdd3; }
@@ -31,6 +31,7 @@
     .block.reveal-b { background: #fecaca; border: 2px solid #ef4444; color: #0f172a; }
     .block.reveal-both { background: #e9d5ff; border: 2px solid #a855f7; color: #0f172a; }
     .block.exploded { outline: 3px solid #f43f5e; }
+    .block.last-pulled { outline: 3px solid #38bdf8; z-index: 2; }
     .block.last-acted { outline: 3px solid #38bdf8; z-index: 2; }
     .panel { margin-top: 14px; background: #1e2433; padding: 16px; border-radius: 12px; }
     .log { max-height: 190px; overflow-y: auto; font-size: 13px; color: #cbd5e1; line-height: 1.65; }
@@ -41,6 +42,7 @@
     .rule-list { text-align: left; font-size: 13px; line-height: 1.7; color: #e2e8f0; padding-left: 18px; }
     .badge { font-size: 10px; padding: 2px 5px; border-radius: 4px; background: #0f172a; color: #fbbf24; }
     .badge-chk { font-size: 10px; padding: 2px 5px; border-radius: 4px; background: #1e3a5f; color: #7dd3fc; }
+    .badge-last { font-size: 10px; padding: 2px 5px; border-radius: 4px; background: #0369a1; color: #e0f2fe; }
     .hit-stat { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: rgba(244, 63, 94, 0.16); border: 1px solid rgba(251, 113, 133, 0.45); color: #fecdd3; }
     .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; margin-top: 10px; color: #cbd5e1; }
     .legend span { display: inline-flex; align-items: center; gap: 4px; }
@@ -104,12 +106,12 @@
   <div class="legend" id="reveal-legend">
     <span><i class="dot" style="background:rgba(2,132,199,0.45); border:1px dashed #38bdf8;"></i>Aが引いた</span>
     <span><i class="dot" style="background:rgba(225,29,72,0.45); border:1px dashed #fb7185;"></i>Bが引いた</span>
+    <span><i class="dot" style="border:2px solid #38bdf8;"></i>直前に引いた</span>
     <span id="end-legend-extra" style="display:none; gap:12px; flex-wrap:wrap;">
       <span><i class="dot" style="background:#fef08a;"></i>初期A爆弾</span>
       <span><i class="dot" style="background:#fecaca;"></i>初期B爆弾</span>
       <span><i class="dot" style="background:#e9d5ff;"></i>重複爆弾(A+B)</span>
       <span><i class="dot" style="border:2px solid #f43f5e;"></i>被弾</span>
-      <span><i class="dot" style="border:2px solid #38bdf8;"></i>対象ブロック</span>
     </span>
   </div>
 
@@ -168,6 +170,7 @@ const state = {
   checkRecords: [],
   cpuSuspicion: Array(ROWS * COLS).fill(1),
   explodedIds: new Set(),
+  lastPulledId: null,
   blocks: [],
   logs: [],
   snapshots: [],
@@ -221,6 +224,7 @@ function recordSnapshot(text, focusId = null) {
   state.snapshots.push({
     text,
     focusId,
+    lastPulledId: state.lastPulledId,
     present: state.blocks.map(b => b.present),
     takenBy: state.blocks.map(b => b.takenBy),
     checkedBy: checkedSnapshot,
@@ -288,6 +292,36 @@ function openRulesModal(onClose) {
   };
 }
 
+function handleHomeClick() {
+  const inActiveGame = state.phase === 'SETUP_A' || state.phase === 'SETUP_B' || state.phase === 'PLAY';
+  if (!inActiveGame) {
+    showModeSelect();
+    return;
+  }
+  stopReplay();
+  const ov = document.getElementById('overlay');
+  ov.style.display = 'flex';
+  document.getElementById('modal-content').innerHTML = `
+    <h3>ホーム画面に戻りますか？</h3>
+    <p style="color:#cbd5e1; font-size:14px; margin:14px 0;">今のゲームを終了してホーム画面に戻りますか？</p>
+    <div style="display:flex; gap:10px; justify-content:center;">
+      <button class="primary" id="home-yes">はい（終了して戻る）</button>
+      <button id="home-no">いいえ（続ける）</button>
+    </div>
+  `;
+  document.getElementById('home-yes').onclick = () => {
+    ov.style.display = 'none';
+    showModeSelect();
+  };
+  document.getElementById('home-no').onclick = () => {
+    ov.style.display = 'none';
+    render();
+    if (state.vsCpu && state.phase === 'PLAY' && state.turn === 'B') {
+      setTimeout(runCpuTurn, 400);
+    }
+  };
+}
+
 function showModeSelect() {
   stopReplay();
   state.phase = 'TITLE';
@@ -344,6 +378,7 @@ function initGame(vsCpu) {
   state.checkRecords = [];
   state.cpuSuspicion = Array(ROWS * COLS).fill(1);
   state.explodedIds = new Set();
+  state.lastPulledId = null;
   state.blocks = Array.from({ length: ROWS * COLS }, (_, id) => ({ id, present: true, takenBy: null }));
   state.logs = [];
   state.snapshots = [];
@@ -477,6 +512,7 @@ function executeAction(p, actionMode, id) {
     state.checkStreak = 0;
     state.blocks[id].present = false;
     state.blocks[id].takenBy = p;
+    state.lastPulledId = id;
     const hit = state.bombs.A.has(id) || state.bombs.B.has(id);
     if (hit) {
       state.scores[p] = 0;
@@ -508,6 +544,7 @@ function executeAction(p, actionMode, id) {
     state.checkStreak = 0;
     state.blocks[id].present = false;
     state.blocks[id].takenBy = opp;
+    state.lastPulledId = id;
     const hit = state.bombs.A.has(id) || state.bombs.B.has(id);
     if (hit) {
       state.scores[opp] = 0;
@@ -733,6 +770,7 @@ function render() {
   const hitsA = snap ? snap.hitCounts.A : state.hitCounts.A;
   const hitsB = snap ? snap.hitCounts.B : state.hitCounts.B;
   const streak = snap ? snap.checkStreak : state.checkStreak;
+  const lastPulledId = snap ? snap.lastPulledId : state.lastPulledId;
 
   document.getElementById('pA-score').className = activeTurnPlayer === 'A' && state.phase === 'PLAY' ? 'active-p' : '';
   document.getElementById('pB-score').className = activeTurnPlayer === 'B' && state.phase === 'PLAY' ? 'active-p' : '';
@@ -797,13 +835,19 @@ function render() {
         else if (initB) btn.classList.add('reveal-b');
         if (explodedSet.has(id)) btn.classList.add('exploded');
         if (snap && snap.focusId === id) btn.classList.add('last-acted');
-      } else if (isSetupPick || (state.phase === 'PLAY' && isMyBomb)) {
-        btn.classList.add('mine-bomb');
+      } else {
+        if (lastPulledId === id) btn.classList.add('last-pulled');
+        if (isSetupPick || (state.phase === 'PLAY' && isMyBomb)) {
+          btn.classList.add('mine-bomb');
+        }
       }
 
       let badge = '';
       if (!present && takenBy) {
         badge += `<span class="badge">${takenBy}引</span>`;
+      }
+      if (state.phase !== 'END' && lastPulledId === id) {
+        badge += `<span class="badge-last">直前</span>`;
       }
 
       const chkSet = snap ? new Set(snap.checkedBy?.[id] || []) : state.checkedBy[id];
@@ -851,7 +895,7 @@ function render() {
 document.getElementById('btn-A').onclick = () => { state.mode = 'A'; state.modeSelected = true; render(); };
 document.getElementById('btn-B').onclick = () => { state.mode = 'B'; state.modeSelected = true; render(); };
 document.getElementById('btn-C').onclick = () => { state.mode = 'C'; state.modeSelected = true; render(); };
-document.getElementById('btn-reset').onclick = showModeSelect;
+document.getElementById('btn-reset').onclick = handleHomeClick;
 
 document.getElementById('rep-prev').onclick = () => { stopReplay(); state.replayIndex = Math.max(0, (state.replayIndex ?? 0) - 1); render(); };
 document.getElementById('rep-next').onclick = () => { stopReplay(); state.replayIndex = Math.min(state.snapshots.length - 1, (state.replayIndex ?? 0) + 1); render(); };
