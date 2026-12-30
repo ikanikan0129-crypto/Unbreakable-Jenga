@@ -122,7 +122,7 @@
     </div>
   </div>
 
-  <div class="panel">
+  <div class="panel" id="check-history-panel" style="display:none;">
     <div style="font-weight:700; margin-bottom:8px;">チェック履歴</div>
     <div class="check-chips" id="check-history">
       <span style="color:#94a3b8;">まだチェックはありません</span>
@@ -130,8 +130,11 @@
   </div>
 
   <div class="panel">
-    <div id="status-msg" style="font-weight:700; margin-bottom:8px;"></div>
-    <div class="log" id="log"></div>
+    <div id="status-msg" style="font-weight:700;"></div>
+    <div class="panel" id="log-panel" style="display:none; margin-top:12px; padding:0; background:transparent;">
+      <div style="font-weight:700; margin-bottom:8px;">対局ログ</div>
+      <div class="log" id="log"></div>
+    </div>
   </div>
 </div>
 
@@ -161,8 +164,8 @@ const state = {
   initialBombs: { A: new Set(), B: new Set() },
   bombs: { A: new Set(), B: new Set() },
   known: { A: {}, B: {} },
-  checkedBy: {}, // id -> Set<'A'|'B'>
-  checkRecords: [], // { blockId, by, turn }
+  checkedBy: {},
+  checkRecords: [],
   cpuSuspicion: Array(ROWS * COLS).fill(1),
   explodedIds: new Set(),
   blocks: [],
@@ -227,9 +230,18 @@ function recordSnapshot(text, focusId = null) {
   });
 }
 
+function renderLog() {
+  const logEl = document.getElementById('log');
+  if (state.phase !== 'END') {
+    logEl.innerHTML = '';
+    return;
+  }
+  logEl.innerHTML = state.logs.map(x => `<div>・${x}</div>`).join('');
+}
+
 function log(msg, focusId = null) {
   state.logs.unshift(`T${state.logs.length + 1}: ${msg}`);
-  document.getElementById('log').innerHTML = state.logs.map(x => `<div>・${x}</div>`).join('');
+  renderLog();
   recordSnapshot(msg, focusId);
 }
 
@@ -246,13 +258,24 @@ function recordCheck(id, p) {
 
 function renderCheckHistory() {
   const el = document.getElementById('check-history');
+  if (state.phase !== 'END') {
+    el.innerHTML = '';
+    return;
+  }
   if (state.checkRecords.length === 0) {
-    el.innerHTML = `<span style="color:#94a3b8;">まだチェックはありません</span>`;
+    el.innerHTML = `<span style="color:#94a3b8;">チェック履歴はありません</span>`;
     return;
   }
   el.innerHTML = state.checkRecords
     .map(r => `<span class="check-chip">${blockLabel(r.blockId)} ← ${labelOf(r.by)}</span>`)
     .join('');
+}
+
+function setPostGamePanelsVisible(visible) {
+  const display = visible ? 'block' : 'none';
+  document.getElementById('replay-panel').style.display = display;
+  document.getElementById('check-history-panel').style.display = display;
+  document.getElementById('log-panel').style.display = display;
 }
 
 function stopReplay() {
@@ -289,7 +312,7 @@ function showModeSelect() {
   state.phase = 'TITLE';
   state.modeSelected = false;
   state.replayIndex = null;
-  document.getElementById('replay-panel').style.display = 'none';
+  setPostGamePanelsVisible(false);
   const ov = document.getElementById('overlay');
   ov.style.display = 'flex';
   document.getElementById('modal-content').innerHTML = `
@@ -343,8 +366,8 @@ function initGame(vsCpu) {
   state.snapshots = [];
   state.replayIndex = null;
   document.getElementById('end-legend-extra').style.display = 'none';
-  document.getElementById('replay-panel').style.display = 'none';
-  document.getElementById('log').innerHTML = '';
+  setPostGamePanelsVisible(false);
+  renderLog();
   renderCheckHistory();
 
   if (vsCpu) {
@@ -689,7 +712,9 @@ function finishGame(reason) {
   const { A, B } = state.scores;
   const winner = A > B ? 'Player A の勝利！' : B > A ? `${labelOf('B')} の勝利！` : '引き分け！';
   document.getElementById('end-legend-extra').style.display = 'inline-flex';
-  document.getElementById('replay-panel').style.display = 'block';
+  setPostGamePanelsVisible(true);
+  renderLog();
+  renderCheckHistory();
   const ov = document.getElementById('overlay');
   ov.style.display = 'flex';
   document.getElementById('modal-content').innerHTML = `
@@ -733,7 +758,6 @@ function render() {
   document.getElementById('btn-B').disabled = !isHumanTurn || state.scores[activeTurnPlayer] < 1;
   document.getElementById('btn-C').disabled = !isHumanTurn;
 
-  // 初期状態やターン開始直後はどれも光らせず、選んだボタンのみ青く光らせる
   const highlightMode = isHumanTurn && state.modeSelected;
   document.getElementById('btn-A').classList.toggle('active-mode', highlightMode && state.mode === 'A');
   document.getElementById('btn-B').classList.toggle('active-mode', highlightMode && state.mode === 'B');
@@ -791,12 +815,11 @@ function render() {
         badge += `<span class="badge">${takenBy}引</span>`;
       }
 
-      const chkSet = snap ? new Set(snap.checkedBy?.[id] || []) : state.checkedBy[id];
-      if (chkSet && chkSet.size > 0) {
-        badge += `<span class="badge-chk">查:${[...chkSet].join('')}</span>`;
-      }
-
       if (state.phase === 'END') {
+        const chkSet = new Set(snap?.checkedBy?.[id] || []);
+        if (chkSet.size > 0) {
+          badge += `<span class="badge-chk">查:${[...chkSet].join('')}</span>`;
+        }
         const initA = state.initialBombs.A.has(id);
         const initB = state.initialBombs.B.has(id);
         if (initA && initB) badge += `<span class="badge">重複AB</span>`;
