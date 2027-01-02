@@ -39,6 +39,7 @@
     .check-chip { background: #0f172a; border: 1px solid #475569; border-radius: 6px; padding: 4px 8px; color: #e2e8f0; }
     .hit-chip { background: rgba(159, 18, 57, 0.35); border: 1px solid #fb7185; border-radius: 6px; padding: 4px 8px; color: #fecdd3; }
     .overlay { position: fixed; inset: 0; background: rgba(10,12,18,0.92); display: flex; align-items: center; justify-content: center; z-index: 50; }
+    .overlay.handoff-mode { background: #000000; }
     .modal { background: #1e2433; padding: 26px; border-radius: 14px; max-width: 560px; width: 92%; text-align: center; border: 1px solid #334155; max-height: 86vh; overflow-y: auto; }
     .rule-list { text-align: left; font-size: 13px; line-height: 1.7; color: #e2e8f0; padding-left: 18px; }
     .badge { font-size: 10px; padding: 2px 4px; border-radius: 4px; background: #0f172a; color: #fbbf24; }
@@ -172,7 +173,6 @@ const state = {
   hitCounts: { A: 0, B: 0 },
   hitRecords: [],
   checkStreak: 0,
-  // 同一ブロック複数爆弾対応: { id: count }
   initialBombs: { A: {}, B: {} },
   bombs: { A: {}, B: {} },
   known: { A: {}, B: {} },
@@ -202,6 +202,20 @@ const removeOneBomb = (obj, id) => {
   if (obj[id] <= 0) delete obj[id];
 };
 const currentCheckCost = () => state.checkStreak + 1;
+
+function showOverlay(html, isHandoff = false) {
+  const ov = document.getElementById('overlay');
+  ov.classList.toggle('handoff-mode', isHandoff);
+  ov.style.display = 'flex';
+  document.getElementById('modal-content').innerHTML = html;
+  return ov;
+}
+
+function hideOverlay() {
+  const ov = document.getElementById('overlay');
+  ov.classList.remove('handoff-mode');
+  ov.style.display = 'none';
+}
 
 function shuffleArray(arr) {
   const copy = [...arr];
@@ -304,24 +318,21 @@ function stopReplay() {
 }
 
 function openRulesModal(onClose) {
-  const ov = document.getElementById('overlay');
-  ov.style.display = 'flex';
-  document.getElementById('modal-content').innerHTML = `
+  showOverlay(`
     <h2>ルール説明</h2>
     <ul class="rule-list">
-      <li><b>基本：</b>10段×3ブロック（L/C/R）の計30本。開始前に各自3個ずつ爆弾を設定。</li>
+      <li><b>基本：</b>10段×3ブロック（L/C/R）の計30本。開始前に各自3個ずつ爆弾を設定（<b>同じブロックへの重複設定も可</b>）。</li>
       <li><b>引き方：</b>1ターン1本。<b>その段が0本にならなければ引き方は自由</b>。</li>
-      <li>ターンプレイヤーはA,B,Cのいずれかを選んで実行。</li>
-      <li>　<b>A セレクト：</b>1本引き抜き+1点。被弾すると<b>持ち点0＆引いた扱い</b>でターン終了。</li>
-      <li>　<b>B チェック：</b>連続チェック数分のポイントを相手に譲渡して確認（1回目1点、2回目2点、3回目3点…）。セレクト/コールで連続数は0にリセット。爆弾があれば解除か温存を選択。</li>
-      <li>　<b>C コール：</b>自分の初期爆弾は不可。相手に1本強制引きさせる（被弾で0点・引いた扱い、通常で相手+1）。</li>
+      <li><b>A セレクト：</b>1本引き抜き+1点。被弾すると<b>持ち点0＆引いた扱い</b>でターン終了。</li>
+      <li><b>B チェック：</b>連続チェック数分のポイントを消費して確認（1回目1点、2回目2点、3回目3点…）。A/Cで連続数は0にリセット。爆弾があれば<b>1個だけ解除</b>するか温存を選択。</li>
+      <li><b>C コール：</b>自分の初期爆弾は不可。相手に1本強制引きさせる（被弾で0点・引いた扱い、通常で相手+1）。</li>
       <li><b>秘密保持：</b>自分の爆弾が相手に解除されても、自分の画面上は最後まで分からない。</li>
       <li><b>終了・勝敗：</b>5連続チェックまたは引けるブロック消滅で終了。持ち点が多い方が勝利（同点引き分け）。</li>
     </ul>
     <button class="primary" id="close-rules" style="margin-top:12px;">閉じる</button>
-  `;
+  `, false);
   document.getElementById('close-rules').onclick = () => {
-    ov.style.display = 'none';
+    hideOverlay();
     if (onClose) onClose();
   };
 }
@@ -333,19 +344,17 @@ function handleHomeClick() {
     return;
   }
   stopReplay();
-  const ov = document.getElementById('overlay');
-  ov.style.display = 'flex';
-  document.getElementById('modal-content').innerHTML = `
+  showOverlay(`
     <h3>ホーム画面に戻りますか？</h3>
     <p style="color:#cbd5e1; font-size:14px; margin:14px 0;">今のゲームを終了してホーム画面に戻りますか？</p>
     <div style="display:flex; gap:10px; justify-content:center;">
       <button class="primary" id="home-yes">はい（終了して戻る）</button>
       <button id="home-no">いいえ（続ける）</button>
     </div>
-  `;
-  document.getElementById('home-yes').onclick = () => { ov.style.display = 'none'; showModeSelect(); };
+  `, false);
+  document.getElementById('home-yes').onclick = () => { hideOverlay(); showModeSelect(); };
   document.getElementById('home-no').onclick = () => {
-    ov.style.display = 'none';
+    hideOverlay();
     render();
     if (state.vsCpu && state.phase === 'PLAY' && state.turn === 'B') setTimeout(runCpuTurn, 400);
   };
@@ -358,9 +367,7 @@ function showModeSelect() {
   state.replayIndex = null;
   document.getElementById('replay-panel').style.display = 'none';
   document.getElementById('log-panel').style.display = 'none';
-  const ov = document.getElementById('overlay');
-  ov.style.display = 'flex';
-  document.getElementById('modal-content').innerHTML = `
+  showOverlay(`
     <h2>倒れないジェンガ</h2>
     <p style="color:#cbd5e1; font-size:14px;">対戦形式とCPU難易度を選択してください</p>
     <div style="margin:12px 0;">
@@ -376,7 +383,7 @@ function showModeSelect() {
       <button id="start-pvp">2人対戦（パス＆プレイ）</button>
       <button id="open-rules">ルール説明</button>
     </div>
-  `;
+  `, false);
   document.querySelectorAll('#diff-btns button').forEach(btn => {
     btn.onclick = () => {
       state.difficulty = btn.dataset.diff;
@@ -421,7 +428,7 @@ function initGame(vsCpu) {
   renderCheckHistory();
 
   if (vsCpu) {
-    document.getElementById('overlay').style.display = 'none';
+    hideOverlay();
     render();
   } else {
     openHandoff('A', '爆弾を3つ選択してください（同じブロックの重複選択可）', render);
@@ -429,15 +436,13 @@ function initGame(vsCpu) {
 }
 
 function openHandoff(forPlayer, title, onReady) {
-  const ov = document.getElementById('overlay');
-  ov.style.display = 'flex';
-  document.getElementById('modal-content').innerHTML = `
+  showOverlay(`
     <h3>Player ${forPlayer} に画面を渡してください</h3>
     <p style="color:#cbd5e1;">${title}</p>
     <button class="primary" id="handoff-ok">表示する</button>
-  `;
+  `, true);
   document.getElementById('handoff-ok').onclick = () => {
-    ov.style.display = 'none';
+    hideOverlay();
     onReady();
   };
 }
@@ -462,9 +467,7 @@ function startPlayWithRandomTurn() {
 
 function openSetupConfirmModal(p, picks) {
   const names = picks.map(id => blockLabel(id)).join('、');
-  const ov = document.getElementById('overlay');
-  ov.style.display = 'flex';
-  document.getElementById('modal-content').innerHTML = `
+  showOverlay(`
     <h3>爆弾設定の確認（${labelOf(p)}）</h3>
     <p style="color:#e2e8f0; font-size:15px; margin:14px 0;">
       選んだブロック（<b>${names}</b>）を爆弾に設定しますか？
@@ -473,11 +476,11 @@ function openSetupConfirmModal(p, picks) {
       <button class="primary" id="confirm-bombs">決定する</button>
       <button id="retry-bombs">選び直す</button>
     </div>
-  `;
+  `, false);
 
   document.getElementById('retry-bombs').onclick = () => {
     state.setupPicks[p] = [];
-    ov.style.display = 'none';
+    hideOverlay();
     render();
   };
 
@@ -486,7 +489,7 @@ function openSetupConfirmModal(p, picks) {
       addBomb(state.bombs[p], x);
       addBomb(state.initialBombs[p], x);
     });
-    ov.style.display = 'none';
+    hideOverlay();
 
     if (state.vsCpu) {
       setupCpuBombs();
@@ -516,10 +519,7 @@ function handleBlockClick(id) {
   if (state.phase === 'SETUP_A' || state.phase === 'SETUP_B') {
     const p = state.phase === 'SETUP_A' ? 'A' : 'B';
     const picks = state.setupPicks[p];
-    // 同じブロックを複数回選択可能（3個に達したら確認モーダル）
-    if (picks.length < 3) {
-      picks.push(id);
-    }
+    if (picks.length < 3) picks.push(id);
     render();
     if (state.setupPicks[p].length === 3) {
       openSetupConfirmModal(p, [...state.setupPicks[p]]);
@@ -559,18 +559,16 @@ function executeAction(p, actionMode, id) {
     const cost = currentCheckCost();
     if (state.scores[p] < cost || !state.blocks[id].present) return;
     state.scores[p] -= cost;
-    state.scores[opp] += cost;
     state.checkStreak += 1;
     recordCheck(id, p);
     if (state.checkStreak >= 5) {
-      log(`${labelOf(p)} が ${blockLabel(id)} をチェック（${cost}点譲渡）→ 5回連続チェック達成で終了`, id);
+      log(`${labelOf(p)} が ${blockLabel(id)} をチェック（${cost}点消費）→ 5回連続チェック達成で終了`, id);
       finishGame('5回連続チェックによる終了');
       return;
     }
     if (state.vsCpu && p === 'B') cpuResolveCheck(id, cost);
     else openCheckModal(id, p, cost);
   } else if (actionMode === 'C') {
-    // 自分の初期爆弾があるブロックはコール不可（解除されていても相手に悟らせないため）
     if (!canRemove(id) || bombCount(state.initialBombs[p], id) > 0) return;
     state.checkStreak = 0;
     state.blocks[id].present = false;
@@ -594,51 +592,47 @@ function executeAction(p, actionMode, id) {
 }
 
 function openCheckModal(id, p, cost) {
-  const opp = other(p);
   const cntA = bombCount(state.bombs.A, id);
   const cntB = bombCount(state.bombs.B, id);
 
-  const ov = document.getElementById('overlay');
-  ov.style.display = 'flex';
-
   if (cntA === 0 && cntB === 0) {
     state.known[p][id] = { hasA: false, hasB: false };
-    log(`${labelOf(p)} が ${blockLabel(id)} をチェック（${labelOf(opp)}へ${cost}点譲渡）→ 通常`, id);
-    document.getElementById('modal-content').innerHTML = `
+    log(`${labelOf(p)} が ${blockLabel(id)} をチェック（${cost}点消費）→ 通常`, id);
+    showOverlay(`
       <h3>チェック結果：通常ブロック</h3>
-      <p>${blockLabel(id)} に爆弾はありませんでした。<br>持ち点${cost}を ${labelOf(opp)} に渡しました。</p>
+      <p>${blockLabel(id)} に爆弾はありませんでした。<br>持ち点${cost}を消費しました。</p>
       <button class="primary" id="close-m">ターン終了</button>
-    `;
-    document.getElementById('close-m').onclick = () => { ov.style.display = 'none'; afterTurn(p); };
+    `, false);
+    document.getElementById('close-m').onclick = () => { hideOverlay(); afterTurn(p); };
     return;
   }
 
   state.known[p][id] = { hasA: cntA > 0, hasB: cntB > 0 };
-  const details = [];
-  if (cntA > 0) details.push(`A×${cntA}`);
-  if (cntB > 0) details.push(`B×${cntB}`);
+  const types = [];
+  if (cntA > 0) types.push('A');
+  if (cntB > 0) types.push('B');
   let buttons = '';
   if (cntA > 0) buttons += `<button class="primary" data-disarm="A">Aの爆弾を1個解除</button>`;
   if (cntB > 0) buttons += `<button class="primary" data-disarm="B">Bの爆弾を1個解除</button>`;
   buttons += `<button data-disarm="NONE">解除しない</button>`;
 
-  document.getElementById('modal-content').innerHTML = `
-    <h3>チェック結果：爆弾発見（${details.join('・')}）</h3>
-    <p>${blockLabel(id)} の解除選択を行ってください（1個のみ解除可能）。<br>（持ち点${cost}を ${labelOf(opp)} に譲渡済み）</p>
+  showOverlay(`
+    <h3>チェック結果：爆弾発見（${types.join('・')}）</h3>
+    <p>${blockLabel(id)} の解除選択を行ってください。<br>（持ち点${cost}を消費済み）</p>
     <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">${buttons}</div>
-  `;
+  `, false);
   document.querySelectorAll('[data-disarm]').forEach(btn => {
     btn.onclick = () => {
       const choice = btn.dataset.disarm;
       const cfg = DIFF_CONFIG[state.difficulty];
       if (choice === 'A' || choice === 'B') {
         removeOneBomb(state.bombs[choice], id);
-        log(`${labelOf(p)} が ${blockLabel(id)} をチェック（${cost}点譲渡）→ ${choice}爆弾を1個解除`, id);
+        log(`${labelOf(p)} が ${blockLabel(id)} をチェック（${cost}点消費）→ ${choice}爆弾を1個解除`, id);
       } else {
         if (p === 'A') state.cpuSuspicion[id] += cfg.suspicionGain;
-        log(`${labelOf(p)} が ${blockLabel(id)} をチェック（${cost}点譲渡）→ 解除せず温存`, id);
+        log(`${labelOf(p)} が ${blockLabel(id)} をチェック（${cost}点消費）→ 解除せず温存`, id);
       }
-      ov.style.display = 'none';
+      hideOverlay();
       afterTurn(p);
     };
   });
@@ -652,15 +646,15 @@ function cpuResolveCheck(id, cost) {
 
   if (cntA === 0 && cntB === 0) {
     state.cpuSuspicion[id] = 0;
-    log(`CPU (B) が ${blockLabel(id)} をチェック（Player Aへ${cost}点譲渡・秘匿）`, id);
+    log(`CPU (B) が ${blockLabel(id)} をチェック（${cost}点消費・秘匿）`, id);
   } else if (cntA > 0 && cntB > 0 && cfg.smartDisarm) {
     removeOneBomb(state.bombs.A, id);
-    log(`CPU (B) が ${blockLabel(id)} をチェック（Player Aへ${cost}点譲渡・操作）`, id);
+    log(`CPU (B) が ${blockLabel(id)} をチェック（${cost}点消費・操作）`, id);
   } else if (cntA > 0 && Math.random() < 0.35) {
     removeOneBomb(state.bombs.A, id);
-    log(`CPU (B) が ${blockLabel(id)} をチェック（Player Aへ${cost}点譲渡・解除）`, id);
+    log(`CPU (B) が ${blockLabel(id)} をチェック（${cost}点消費・解除）`, id);
   } else {
-    log(`CPU (B) が ${blockLabel(id)} をチェック（Player Aへ${cost}点譲渡・温存）`, id);
+    log(`CPU (B) が ${blockLabel(id)} をチェック（${cost}点消費・温存）`, id);
   }
   render();
   afterTurn('B');
@@ -689,7 +683,7 @@ function runCpuTurn() {
   const cfg = DIFF_CONFIG[state.difficulty];
   const cost = currentCheckCost();
 
-  if (cfg.endGameWin && state.scores.B >= cost && state.scores.B - cost > state.scores.A + cost && state.checkStreak === 4) {
+  if (cfg.endGameWin && state.scores.B >= cost && state.scores.B - cost > state.scores.A && state.checkStreak === 4) {
     const pool = shuffleArray(removable);
     executeAction('B', 'B', pool[0]);
     return;
@@ -767,9 +761,7 @@ function finishGame(reason) {
   document.getElementById('end-legend-extra').style.display = 'inline-flex';
   document.getElementById('replay-panel').style.display = 'block';
   document.getElementById('log-panel').style.display = 'block';
-  const ov = document.getElementById('overlay');
-  ov.style.display = 'flex';
-  document.getElementById('modal-content').innerHTML = `
+  showOverlay(`
     <h3>${winner}</h3>
     <p style="color:#94a3b8; font-size:13px;">${reason}</p>
     <p style="font-size:18px; font-weight:700;">Player A: ${A} 点 ／ ${labelOf('B')}: ${B} 点</p>
@@ -778,8 +770,8 @@ function finishGame(reason) {
       <button class="primary" id="close-res">リプレイ＆開示盤面へ</button>
       <button id="replay-new">ホームへ戻る</button>
     </div>
-  `;
-  document.getElementById('close-res').onclick = () => { ov.style.display = 'none'; render(); };
+  `, false);
+  document.getElementById('close-res').onclick = () => { hideOverlay(); render(); };
   document.getElementById('replay-new').onclick = showModeSelect;
   render();
 }
@@ -859,7 +851,6 @@ function render() {
         state.phase === 'SETUP_B' ? state.setupPicks.B.filter(x => x === id).length : 0;
 
       const myBombOwner = (state.vsCpu && state.phase === 'PLAY') ? 'A' : viewPlayer;
-      // 対局中は解除されても悟られないよう initialBombs の個数を表示
       const myInitBombCount = bombCount(state.initialBombs[myBombOwner] || {}, id);
 
       if (state.phase === 'END') {
